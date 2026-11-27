@@ -32,7 +32,8 @@ st.caption(
 
 # --- 사이드바 ---
 with st.sidebar:
-    st.header("1. 분석 경계 & 발전 설비")
+    st.header("1. 사용자 모드 & 분석 경계")
+    mode = st.radio("분석 목적 (모드)", ["연구자 모드", "기업 모드"])
     boundary_mode = st.radio(
         "탄소배출 경계 모드",
         ["전과정 모드", "운영 모드"],
@@ -137,7 +138,7 @@ with st.sidebar:
         ps_ef = 0.0
 
     st.divider()
-    st.header("4. 수소 수량(물질수지) & 설비비")
+    st.header("4. 수소 수량(물질수지) & 기업 투자비")
     use_mb = st.checkbox("물질수지(생산+수입+초기재고) 연결", value=False)
     if use_mb:
         prod_kg = st.number_input("연간 생산량 (kg)", min_value=0.0, value=111_500.0, step=1_000.0)
@@ -154,20 +155,30 @@ with st.sidebar:
     else:
         annual_kg = st.number_input("연간 수소 사용량 (kg/년)", min_value=1.0, value=100_000.0, step=10_000.0)
 
-    invest_on = st.checkbox("설비 투자비(CAPEX) 반영", value=False)
-    capex_fc, om_rate_fc, discount_rate, lifetime_yr = 0.0, 0.0, 0.05, 15.0
-    if invest_on:
-        capex_fc = st.number_input("발전설비 투자비 (원)", min_value=0.0, value=1_500_000_000.0, step=100_000_000.0)
-        om_rate_fc = st.number_input("연간 O&M 비율 (%)", min_value=0.0, max_value=20.0, value=3.0, step=0.5) / 100.0
-        discount_rate = st.number_input("할인율 (%)", min_value=0.0, max_value=20.0, value=5.0, step=0.5) / 100.0
-        lifetime_yr = st.number_input("설비 수명 (년)", min_value=1.0, max_value=30.0, value=15.0, step=1.0)
+    # 조건부 입력 (기업 모드 투자비 분석)
+    capex_fc, om_rate_fc, discount_rate, lifetime_yr, utilization = 0.0, 0.0, 0.05, 15.0, 1.0
+    fc_capacity_kw = None
+    if mode == "기업 모드":
+        st.divider()
+        invest_on = st.checkbox("설비 투자비(CAPEX) 반영 분석", value=True)
+        if invest_on:
+            capex_fc = st.number_input("발전설비 투자비 (원)", min_value=0.0, value=1_500_000_000.0, step=100_000_000.0)
+            om_rate_fc = st.number_input("연간 O&M 비율 (%)", min_value=0.0, max_value=20.0, value=3.0, step=0.5) / 100.0
+            discount_rate = st.number_input("할인율 (%)", min_value=0.0, max_value=20.0, value=5.0, step=0.5) / 100.0
+            lifetime_yr = st.number_input("설비 수명 (년)", min_value=1.0, max_value=30.0, value=15.0, step=1.0)
+            use_cap_basis = st.checkbox("설비 용량(kW)·가동률 기준으로 발전량 산정", value=False)
+            if use_cap_basis:
+                fc_capacity_kw = st.number_input("발전설비 용량 (kW)", min_value=10.0, value=1_000.0, step=100.0)
+                utilization = st.slider("설비 가동률 (%)", min_value=10.0, max_value=100.0, value=80.0, step=5.0) / 100.0
 
 # --- 핵심 계산 ---
 fc_res = calc_fuel_cell_economics(
     p_h2=p_h2,
     c_trans=c_trans,
     eta_fc=eta_fc,
-    annual_usage_kg=annual_kg,
+    annual_usage_kg=annual_kg if fc_capacity_kw is None else None,
+    fc_capacity_kw=fc_capacity_kw,
+    utilization=utilization,
     capex_fc=capex_fc,
     om_rate_fc=om_rate_fc,
     discount_rate=discount_rate,
@@ -175,7 +186,7 @@ fc_res = calc_fuel_cell_economics(
 )
 co2_res = calc_carbon_boundary(
     boundary_mode=boundary_mode,
-    effective_usage_kg=annual_kg,
+    effective_usage_kg=fc_res["effective_usage_kg"] if fc_res["valid"] else annual_kg,
     eta_fc=eta_fc,
     sec_kwh_per_kg=sec_val,
     uses_grid=preset["uses_grid"],
@@ -207,7 +218,7 @@ else:
 # 상단 KPI
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("연료비 발전단가", f"{fc_res['fuel_lcoe']:,.1f} 원/kWh")
-if invest_on and capex_fc > 0:
+if mode == "기업 모드" and capex_fc > 0:
     c2.metric("설비포함 발전단가", f"{fc_res['total_lcoe']:,.1f} 원/kWh")
 else:
     c2.metric("연간 발전량", f"{fc_res['annual_gen_kwh']/1000:,.1f} MWh")
@@ -218,7 +229,7 @@ c4.metric(
     delta=f"{co2_res['ef_per_kg']:.2f} kgCO₂e/kg",
     delta_color="normal" if selected_clean_status == "충족" else "inverse",
 )
-st.caption(f"현재 적용: {co2_res['note']} | 지역 배경(EG-TIPS 2022): 울산 수소 생산 56.6% · 소비 57.4% (계산 미반영)")
+st.caption(f"현재 적용: [{mode}] {co2_res['note']} | 지역 배경(EG-TIPS 2022): 울산 수소 생산 56.6% · 소비 57.4% (계산 미반영)")
 
 # --- 4개 탭 ---
 tab1, tab2, tab3, tab4 = st.tabs([
@@ -229,7 +240,7 @@ tab1, tab2, tab3, tab4 = st.tabs([
 ])
 
 with tab1:
-    st.subheader(f"[{boundary_mode} · {power_tech} {eta_pct:.0f}%] 수소 9종 비교")
+    st.subheader(f"[{mode} · {boundary_mode} · {power_tech} {eta_pct:.0f}%] 수소 9종 비교")
     comp_rows = []
     for name, info in HYDROGEN_PRESETS.items():
         is_selected = (name == h2_type)
@@ -257,7 +268,9 @@ with tab1:
             p_h2=row_p_h2,
             c_trans=c_trans,
             eta_fc=eta_fc,
-            annual_usage_kg=annual_kg,
+            annual_usage_kg=annual_kg if fc_capacity_kw is None else None,
+            fc_capacity_kw=fc_capacity_kw,
+            utilization=utilization,
             capex_fc=capex_fc,
             om_rate_fc=om_rate_fc,
             discount_rate=discount_rate,
@@ -265,7 +278,7 @@ with tab1:
         )
         r_co2 = calc_carbon_boundary(
             boundary_mode=boundary_mode,
-            effective_usage_kg=annual_kg,
+            effective_usage_kg=r_fc["effective_usage_kg"],
             eta_fc=eta_fc,
             sec_kwh_per_kg=sec_val,
             uses_grid=info["uses_grid"],
@@ -307,7 +320,7 @@ with tab1:
             "청정기준 판정": status_str,
             "데이터 상태": info["ef_status"],
         }
-        if invest_on and capex_fc > 0:
+        if mode == "기업 모드" and capex_fc > 0:
             row["설비포함(원/kWh)"] = round(r_fc["total_lcoe"], 1)
         comp_rows.append(row)
 
@@ -324,8 +337,18 @@ with tab2:
         ("발전 효율 (η)", p_h2, p_h2, c_trans, c_trans, max(0.05, eta_fc * 0.8), min(0.95, eta_fc * 1.2)),
         ("운송·저장비", p_h2, p_h2, c_trans * 0.8, c_trans * 1.2, eta_fc, eta_fc),
     ]:
-        r_low = calc_fuel_cell_economics(p_low, t_low, e_low, annual_kg)["fuel_lcoe"]
-        r_high = calc_fuel_cell_economics(p_high, t_high, e_high, annual_kg)["fuel_lcoe"]
+        r_low = calc_fuel_cell_economics(
+            p_low, t_low, e_low,
+            annual_usage_kg=annual_kg if fc_capacity_kw is None else None,
+            fc_capacity_kw=fc_capacity_kw,
+            utilization=utilization,
+        )["fuel_lcoe"]
+        r_high = calc_fuel_cell_economics(
+            p_high, t_high, e_high,
+            annual_usage_kg=annual_kg if fc_capacity_kw is None else None,
+            fc_capacity_kw=fc_capacity_kw,
+            utilization=utilization,
+        )["fuel_lcoe"]
         low_val = min(r_low, r_high)
         high_val = max(r_low, r_high)
         sens_rows.append({
@@ -355,6 +378,17 @@ with tab3:
         st.info(f"허용 수소 배출계수 상한: **{allowed_ef:.2f} kgCO₂e/kg-H₂** (청정기준 4.0과 비교 가능)")
 
     st.plotly_chart(plot_feasible_zone(c_trans, target_lcoe, p_h2, eta_fc), use_container_width=True)
+
+    if mode == "기업 모드" and capex_fc > 0:
+        st.divider()
+        st.subheader("기업 투자 회수기간 간이 계산")
+        alt_power_price = st.number_input("비교 기준 전력단가 (예: 기존 발전/매전 단가, 원/kWh)", min_value=0.0, value=500.0, step=20.0)
+        annual_saving = (alt_power_price - fc_res["fuel_lcoe"]) * fc_res["annual_gen_kwh"] - fc_res["annual_om_cost"]
+        if annual_saving > 0:
+            payback = capex_fc / annual_saving
+            st.info(f"연간 순현금흐름 차익 약 {annual_saving/1e8:,.2f}억 원/년 → 단순 투자회수기간 약 {payback:.1f}년")
+        else:
+            st.warning("현재 조건에서는 연간 O&M 및 연료비를 감안할 때 투자회수가 발생하지 않습니다.")
 
 with tab4:
     st.subheader("수전해 수소 생산원가(LCOH) & SEC 민감도")
