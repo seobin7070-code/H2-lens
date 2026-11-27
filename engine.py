@@ -3,7 +3,7 @@ import pandas as pd
 
 LHV_KWH_PER_KG = 33.31  # 고정값 (119.93 MJ/kg ÷ 3.6)
 LHV_MJ_PER_KG = 119.93
-CLEAN_H2_LIMIT = 4.0    # 국내 청정수소 인증 기준 (kgCO2e/kg-H2)
+CLEAN_H2_LIMIT = 4.0    # 국내 청정수소 인증 기준 (kgCO2e/kgH2)
 
 GRID_EF_INFO = {
     "consumption": 0.4173,  # 2023년 소비단 (kgCO2eq/kWh)
@@ -17,11 +17,11 @@ GWP_AR6 = {
     "standard": "AR6 GWP100",
     "CO2": 1.0,
     "CH4_non_fossil": 27.0,
-    "CH4_fossil": 29.8,  # 화석 기원 메탄 29.8
+    "CH4_fossil": 29.8,
     "N2O": 273.0,
 }
 
-# 4번: 전해조 SEC 프리셋 (DOE 2024 시스템 평균 및 별도 목표 시나리오)
+# 전해조 SEC 프리셋 (DOE 2024 기준 및 목표 시나리오)
 ELECTROLYZER_SEC_PRESETS = {
     "Liquid Alkaline": {
         "기본값 (DOE 2024 시스템 평균)": 57.3,
@@ -37,7 +37,7 @@ ELECTROLYZER_SEC_PRESETS = {
     },
 }
 
-# 5번: IPCC AR5 전원별 계수 (kgCO2e/kWh, CO2e 총합이므로 AR6 환산 금지)
+# IPCC AR5 전원별 배출계수 (kgCO2e/kWh, 총합 CO2e이므로 AR6 임의 환산 금지)
 POWER_SOURCE_EF_AR5 = {
     "원자력 (핑크)": 0.012,
     "육상풍력 (그린)": 0.011,
@@ -46,14 +46,14 @@ POWER_SOURCE_EF_AR5 = {
     "대규모 태양광 (그린)": 0.048,
 }
 
-# 7번: 부생수소 NCC 할당 방법론별 배출계수 (kgCO2e/kg-H2, 명세 확정 전 재검증 필요)
+# 부생수소 할당 방법론별 배출계수 (kgCO2e/kg-H2)
 BYPRODUCT_NCC_EF = {
     "질량 할당": 1.25,
     "LHV(열량) 할당": 3.19,
     "경제적 할당": 13.24,
     "몰(Mole) 할당": 13.92,
 }
-BYPRODUCT_COG_RANGE = (3.8, 4.7)  # 판정: 경계
+BYPRODUCT_COG_RANGE = (3.8, 4.7)  # 경계 판정
 
 TRANSPORT_MODES = {
     "국내 배관망 (울산 산단 내)": {"c_trans": 200.0, "ef_trans": 0.1, "status": "가정 (배관 압송)"},
@@ -70,19 +70,22 @@ POWER_TECH_PRESETS = {
 HYDROGEN_PRESETS = {
     "부생수소 (NCC, 울산 석화공정)": {
         "ef_prod": None,
-        "ef_status": "방법론 의존 (질량 1.25 / LHV 3.19 / 경제 13.24 / 몰 13.92, 재검증 필요)",
+        "ef_status": "방법론 의존 (질량 1.25 / LHV 3.19 / 경제 13.24 / 몰 13.92)",
         "default_price": 3500.0,
         "price_status": "가정 (미확인)",
         "is_electrolytic": False,
         "uses_grid": False,
+        "power_source": None,
     },
     "부생수소 (COG, 제철 부생)": {
         "ef_prod": 4.25,
-        "ef_status": "범위 3.8~4.7 (판정: 경계, 재검증 필요)",
+        "ef_range": BYPRODUCT_COG_RANGE,
+        "ef_status": "참고 범위 (3.8~4.7, 청정기준 경계)",
         "default_price": 3500.0,
         "price_status": "가정 (미확인)",
         "is_electrolytic": False,
         "uses_grid": False,
+        "power_source": None,
     },
     "그레이 (SMR)": {
         "ef_prod": 10.5,
@@ -91,6 +94,7 @@ HYDROGEN_PRESETS = {
         "price_status": "가정 (미확인)",
         "is_electrolytic": False,
         "uses_grid": False,
+        "power_source": None,
     },
     "블루 (SMR+CCS)": {
         "ef_prod": 2.25,
@@ -99,6 +103,7 @@ HYDROGEN_PRESETS = {
         "price_status": "가정 (미확인)",
         "is_electrolytic": False,
         "uses_grid": False,
+        "power_source": None,
     },
     "브라운/블랙 (석탄 가스화)": {
         "ef_prod": 19.0,
@@ -107,6 +112,7 @@ HYDROGEN_PRESETS = {
         "price_status": "가정 (미확인)",
         "is_electrolytic": False,
         "uses_grid": False,
+        "power_source": None,
     },
     "터콰이즈 (메탄 열분해)": {
         "ef_prod": 3.0,
@@ -115,39 +121,44 @@ HYDROGEN_PRESETS = {
         "price_status": "가정 (미확인)",
         "is_electrolytic": False,
         "uses_grid": False,
+        "power_source": None,
     },
     "그린 (재생에너지 수전해)": {
         "ef_prod": None,
-        "ef_status": "자동 계산 (SEC × IPCC AR5 값, AR6로 환산하지 않음)",
+        "ef_status": "자동 계산 (SEC × IPCC AR5 전원 계수)",
         "default_price": 9000.0,
         "price_status": "가정 (미확인)",
         "is_electrolytic": True,
         "uses_grid": False,
+        "power_source": "육상풍력 (그린)",
     },
     "핑크 (원자력 수전해)": {
         "ef_prod": None,
-        "ef_status": "자동 계산 (SEC × IPCC AR5 원자력 0.012, AR6 미환산)",
+        "ef_status": "자동 계산 (SEC × IPCC AR5 원자력 0.012)",
         "default_price": 7500.0,
         "price_status": "가정 (미확인)",
         "is_electrolytic": True,
         "uses_grid": False,
+        "power_source": "원자력 (핑크)",
     },
     "옐로우 (계통전력 수전해)": {
         "ef_prod": None,
-        "ef_status": f"자동 계산 (SEC × 소비단 {GRID_EF_INFO['consumption']}, {GRID_EF_INFO['year']}년)",
+        "ef_status": f"자동 계산 (SEC × 소비단 {GRID_EF_INFO['consumption']})",
         "default_price": 8000.0,
         "price_status": "가정 (미확인)",
         "is_electrolytic": True,
         "uses_grid": True,
+        "power_source": None,
     },
 }
 
 
 def judge_clean_h2_status(ef_val: float | None, h2_name: str) -> str:
+    """청정기준(<=4 kgCO2e/kg) 판정: 충족 / 미충족 / 방법론 의존 / 경계"""
     if "NCC" in h2_name:
-        return "방법론 의존"
+        return "방법론 의존 (질량·LHV 충족 / 경제·몰 미충족)"
     if "COG" in h2_name:
-        return "경계"
+        return "경계 (3.8~4.7 범위)"
     if ef_val is None:
         return "판정 불가"
     return "충족" if ef_val <= CLEAN_H2_LIMIT else "미충족"
@@ -166,18 +177,14 @@ def calc_crf(discount_rate: float, lifetime_years: float) -> float:
 
 def calc_mass_balance(
     prod_kg: float, import_kg: float, init_inv_kg: float,
-    usage_kg: float, loss_kg: float, final_inv_kg: float
+    loss_kg: float, final_inv_kg: float
 ) -> dict:
-    """9번 물질수지 검증: 생산량 + 수입량 + 초기재고 = 사용량 + 손실량 + 최종재고"""
-    supply = prod_kg + import_kg + init_inv_kg
-    demand = usage_kg + loss_kg + final_inv_kg
-    diff_kg = supply - demand
-    balanced = abs(diff_kg) < 1.0  # 1 kg 이내 오차 허용
+    """수소 물질수지: 생산량 + 수입량 + 초기재고 = 사용량 + 손실량 + 최종재고"""
+    available_usage = prod_kg + import_kg + init_inv_kg - loss_kg - final_inv_kg
     return {
-        "balanced": balanced,
-        "supply_kg": supply,
-        "demand_kg": demand,
-        "diff_kg": diff_kg,
+        "valid": available_usage > 0,
+        "available_usage_kg": available_usage,
+        "message": "가용 사용량이 0 이하입니다. 생산·수입량 또는 재고 조건을 확인하세요." if available_usage <= 0 else "물질수지 정합",
     }
 
 
@@ -271,6 +278,11 @@ def calc_electrolyzer_cost(
     }
 
 
+def calc_sec_sensitivity_formula(lcoh_old: float, c_elec_per_kg: float, alpha: float) -> float:
+    """LCOH_new = LCOH_old + C_elec * (alpha - 1) (연간 생산량 고정, 전력비만 변경)"""
+    return lcoh_old + c_elec_per_kg * (alpha - 1.0)
+
+
 def calc_carbon_boundary(
     boundary_mode: str,
     effective_usage_kg: float,
@@ -288,22 +300,28 @@ def calc_carbon_boundary(
 
     if boundary_mode == "운영 모드":
         ef_per_kg = (sec_kwh_per_kg * grid_ef) if uses_grid else 0.0
-        note = f"운영 모드: 국가 전력 소비단({grid_ef})만 사용 (LCA·NCC·COG 합산 금지)"
+        note = "운영 모드: 국가 전력 소비단(0.4173)만 반영 (LCA·공정배출 제외)"
     else:
         if uses_grid:
             ef_elec = grid_ef if include_power_in_yellow else 0.0
             ef_per_kg = e_process + sec_kwh_per_kg * ef_elec + e_trans
-            note = "전과정 모드(옐로우): E_process + SEC×EF_electricity + 운송" if include_power_in_yellow else "전력 배출 제외 가상 시나리오"
+            note = "전과정 모드(옐로우): 공정 + 전력배출 포함" if include_power_in_yellow else "가상 시나리오(전력 배출 제외)"
         elif power_source_ef_ar5 > 0:
             ef_per_kg = e_process + sec_kwh_per_kg * power_source_ef_ar5 + e_trans
-            note = f"전과정 모드: SEC({sec_kwh_per_kg}) × IPCC AR5({power_source_ef_ar5}, AR6 미환산) + 운송"
+            note = "전과정 모드: IPCC AR5 전원 계수 × SEC + 운송"
         else:
             ef_per_kg = e_process + e_trans
-            note = "전과정 모드: Well-to-Gate(NCC·COG·개질) + 운송 (국가 Grid 계수 미사용)"
+            note = "전과정 모드: 생산공정(Well-to-Gate) + 운송"
 
     co2_per_kwh = ef_per_kg / (LHV_KWH_PER_KG * eta_fc)
     annual_co2_ton = (ef_per_kg * effective_usage_kg) / 1000.0
-    return {"valid": True, "ef_per_kg": ef_per_kg, "co2_per_kwh": co2_per_kwh, "annual_co2_ton": annual_co2_ton, "note": note}
+    return {
+        "valid": True,
+        "ef_per_kg": ef_per_kg,
+        "co2_per_kwh": co2_per_kwh,
+        "annual_co2_ton": annual_co2_ton,
+        "note": note,
+    }
 
 
 def reverse_h2_price_for_lcoe(target_lcoe: float, c_trans: float, eta_fc: float) -> dict:
@@ -312,69 +330,13 @@ def reverse_h2_price_for_lcoe(target_lcoe: float, c_trans: float, eta_fc: float)
     p_target = target_lcoe * LHV_KWH_PER_KG * eta_fc - c_trans
     if p_target < 0:
         return {"achievable": False, "p_h2_target": p_target, "message": "운송·저장비를 감안하면 달성이 어렵습니다."}
-    return {"achievable": True, "p_h2_target": p_target, "message": f"목표 발전단가({target_lcoe:,.0f}원/kWh) 달성을 위한 최대 수소 도입가: {p_target:,.0f}원/kg"}
+    return {
+        "achievable": True,
+        "p_h2_target": p_target,
+        "message": f"목표 발전단가({target_lcoe:,.0f}원/kWh) 달성을 위한 최대 수소 도입가: {p_target:,.0f}원/kg",
+    }
 
 
 def reverse_allowed_ef(target_co2_per_kwh: float, eta_fc: float) -> float:
+    """허용 배출계수(kgCO2e/kg-H2) = 목표 배출(kgCO2e/kWh) × (33.31 × η)"""
     return target_co2_per_kwh * (LHV_KWH_PER_KG * eta_fc)
-
-
-def run_fc_sensitivity(
-    p_h2: float, c_trans: float, eta_fc: float,
-    annual_usage_kg: float | None = None, fc_capacity_kw: float | None = None,
-    utilization: float = 1.0, capex_fc: float = 0.0, om_rate_fc: float = 0.0,
-    discount_rate: float = 0.05, lifetime_years: float = 15.0, pct: float = 0.20,
-) -> pd.DataFrame:
-    base_kw = dict(p_h2=p_h2, c_trans=c_trans, eta_fc=eta_fc, annual_usage_kg=annual_usage_kg, fc_capacity_kw=fc_capacity_kw, utilization=utilization, capex_fc=capex_fc, om_rate_fc=om_rate_fc, discount_rate=discount_rate, lifetime_years=lifetime_years)
-    base_val = calc_fuel_cell_economics(**base_kw)["total_lcoe"]
-    cases = [
-        ("수소 도입가격 (원/kg)", "p_h2", max(0.0, p_h2 * (1 - pct)), p_h2 * (1 + pct)),
-        ("발전 효율 (%)", "eta_fc", max(0.05, eta_fc * (1 - pct)), min(0.95, eta_fc * (1 + pct))),
-        ("운송·저장비 (원/kg)", "c_trans", max(0.0, c_trans * (1 - pct)), c_trans * (1 + pct)),
-    ]
-    if fc_capacity_kw is not None and capex_fc > 0:
-        cases.extend([
-            ("발전 설비 CAPEX (원)", "capex_fc", max(0.0, capex_fc * (1 - pct)), capex_fc * (1 + pct)),
-            ("설비 가동률 (%)", "utilization", max(0.05, utilization * (1 - pct)), min(1.0, utilization * (1 + pct))),
-            ("할인율 (%)", "discount_rate", max(0.0, discount_rate * (1 - pct)), discount_rate * (1 + pct)),
-        ])
-
-    rows = []
-    for label, key, lo, hi in cases:
-        kw_lo, kw_hi = dict(base_kw), dict(base_kw)
-        kw_lo[key], kw_hi[key] = lo, hi
-        v_lo = calc_fuel_cell_economics(**kw_lo)["total_lcoe"]
-        v_hi = calc_fuel_cell_economics(**kw_hi)["total_lcoe"]
-        rows.append({"변수": label, "하한 단가": min(v_lo, v_hi), "상한 단가": max(v_lo, v_hi), "기준 단가": base_val, "변동폭": abs(v_hi - v_lo)})
-    return pd.DataFrame(rows).sort_values("변동폭", ascending=False).reset_index(drop=True)
-
-
-def run_electrolyzer_sensitivity(
-    elec_price: float, elec_kwh_per_kg: float, elec_capacity_kw: float,
-    elec_utilization: float, capex_elec: float, fixed_om_annual: float,
-    discount_rate: float, lifetime_years: float, pct: float = 0.20,
-) -> pd.DataFrame:
-    base_res = calc_electrolyzer_cost(elec_price, elec_kwh_per_kg, elec_capacity_kw, elec_utilization, capex_elec, fixed_om_annual, discount_rate, lifetime_years)
-    base_val = base_res["total_per_kg"]
-    c_elec = base_res["power_per_kg"]
-
-    rows = [{
-        "변수": "전해조 SEC (전력비만 반영, ±20%)",
-        "하한 단가": base_val + c_elec * ((1.0 - pct) - 1.0),
-        "상한 단가": base_val + c_elec * ((1.0 + pct) - 1.0),
-        "기준 단가": base_val,
-        "변동폭": abs(c_elec * 2 * pct),
-    }]
-    cases = [
-        ("전력단가 (원/kWh)", "elec_price", max(0.0, elec_price * (1 - pct)), elec_price * (1 + pct)),
-        ("수전해 CAPEX (원)", "capex_elec", max(0.0, capex_elec * (1 - pct)), capex_elec * (1 + pct)),
-        ("수전해 가동률 (%)", "elec_utilization", max(0.05, elec_utilization * (1 - pct)), min(1.0, elec_utilization * (1 + pct))),
-    ]
-    for label, key, lo, hi in cases:
-        kw_lo = dict(elec_price=elec_price, elec_kwh_per_kg=elec_kwh_per_kg, elec_capacity_kw=elec_capacity_kw, elec_utilization=elec_utilization, capex_elec=capex_elec, fixed_om_annual=fixed_om_annual, discount_rate=discount_rate, lifetime_years=lifetime_years)
-        kw_hi = dict(kw_lo)
-        kw_lo[key], kw_hi[key] = lo, hi
-        v_lo = calc_electrolyzer_cost(**kw_lo)["total_per_kg"]
-        v_hi = calc_electrolyzer_cost(**kw_hi)["total_per_kg"]
-        rows.append({"변수": label, "하한 단가": min(v_lo, v_hi), "상한 단가": max(v_lo, v_hi), "기준 단가": base_val, "변동폭": abs(v_hi - v_lo)})
-    return pd.DataFrame(rows).sort_values("변동폭", ascending=False).reset_index(drop=True)
