@@ -3,13 +3,15 @@ import plotly.graph_objects as go
 from engine import LHV_KWH_PER_KG
 
 
-def plot_types_scatter(df_comp):
+def plot_types_scatter(df_comp, title: str | None = None):
     """수소 생산 경로별 발전단가(원/kWh) vs 탄소배출량(kgCO2e/kWh) 비교 차트"""
-    # 청정기준 판정(문자열 또는 bool)에 따른 색상 분기
-    if "청정기준 판정" in df_comp.columns:
-        status_series = df_comp["청정기준 판정"].astype(str)
-    elif "청정인증" in df_comp.columns:
-        status_series = df_comp["청정인증"].map(
+    # 청정기준 판정 컬럼 자동 탐색
+    status_col = next(
+        (c for c in ["청정기준 판정", "청정 판정", "청정인증"] if c in df_comp.columns),
+        None,
+    )
+    if status_col is not None:
+        status_series = df_comp[status_col].map(
             lambda v: "충족" if v is True else ("미충족" if v is False else str(v))
         )
     else:
@@ -24,8 +26,18 @@ def plot_types_scatter(df_comp):
         else:
             colors.append("#dc2626")  # 빨강 (미충족)
 
-    x_col = "탄소배출(kgCO2/kWh)" if "탄소배출(kgCO2/kWh)" in df_comp.columns else "탄소배출(kgCO2e/kWh)"
-    y_col = "발전단가(원/kWh)"
+    name_col = next(
+        (c for c in ["수소 종류", "경로", "생산 경로"] if c in df_comp.columns),
+        df_comp.columns[0],
+    )
+    x_col = next(
+        (c for c in df_comp.columns if "kWh" in c and ("배출" in c or "CO2" in c)),
+        df_comp.columns[1],
+    )
+    y_col = next(
+        (c for c in df_comp.columns if "원/kWh" in c),
+        df_comp.columns[2] if len(df_comp.columns) > 2 else df_comp.columns[1],
+    )
 
     fig = go.Figure()
     fig.add_trace(
@@ -33,15 +45,15 @@ def plot_types_scatter(df_comp):
             x=df_comp[x_col],
             y=df_comp[y_col],
             mode="markers+text",
-            text=df_comp["수소 종류"].astype(str).str.split(" ").str[0],
+            text=df_comp[name_col].astype(str).str.split(" ").str[0],
             textposition="top center",
             marker=dict(size=14, color=colors, line=dict(width=1.5, color="#1f2937")),
-            customdata=df_comp["수소 종류"],
+            customdata=df_comp[name_col],
             hovertemplate="<b>%{customdata}</b><br>배출량: %{x:.3f} kgCO₂e/kWh<br>발전단가: %{y:,.1f} 원/kWh<extra></extra>",
         )
     )
     fig.update_layout(
-        title="수소 경로별 발전단가 vs 탄소배출량 (초록: 청정 충족 / 주황: 경계·의존 / 빨강: 미충족)",
+        title=title or "수소 경로별 발전단가 vs 탄소배출량 (초록: 청정 충족 / 주황: 경계·의존 / 빨강: 미충족)",
         xaxis_title="발전량 기준 탄소배출량 (kgCO₂e/kWh)",
         yaxis_title="연료비 기준 발전단가 (원/kWh)",
         height=420,
@@ -50,18 +62,51 @@ def plot_types_scatter(df_comp):
     return fig
 
 
-def plot_tornado(df_sens):
-    """민감도 토네이도 차트"""
-    df = df_sens.iloc[::-1]
-    base = df["기준 발전단가"].iloc[0]
-    low_vals = df["하한 원가"] if "하한 원가" in df.columns else (df["하한 발전단가"] - base)
-    high_vals = df["상한 발전단가"] - base
+def plot_tornado(
+    df_sens,
+    title: str = "주요 변수 ±20% 변동 시 민감도",
+    x_label: str = "원/kWh",
+):
+    """민감도 토네이도 차트 (발전단가 / 수전해 LCOH 공용)"""
+    df = df_sens.iloc[::-1].copy()
+
+    var_col = next(
+        (c for c in ["변수", "항목", "파라미터"] if c in df.columns),
+        df.columns[0],
+    )
+    base_col = next(
+        (c for c in df.columns if "기준" in c),
+        None,
+    )
+    low_col = next(
+        (c for c in df.columns if "하한" in c),
+        None,
+    )
+    high_col = next(
+        (c for c in df.columns if "상한" in c),
+        None,
+    )
+
+    base = float(df[base_col].iloc[0]) if base_col else 0.0
+
+    # 값이 이미 기준 대비 편차(음수 포함)인지 절대값인지 판별해 안전하게 편차 계산
+    if low_col:
+        low_s = df[low_col].astype(float)
+        low_diff = np.where(low_s < 0, low_s, low_s - base)
+    else:
+        low_diff = np.zeros(len(df))
+
+    if high_col:
+        high_s = df[high_col].astype(float)
+        high_diff = np.where(high_s < base * 0.5, high_s, high_s - base)
+    else:
+        high_diff = np.zeros(len(df))
 
     fig = go.Figure()
     fig.add_trace(
         go.Bar(
-            y=df["변수"],
-            x=low_vals,
+            y=df[var_col],
+            x=low_diff,
             base=base,
             orientation="h",
             name="하한 (-20% 변동)",
@@ -70,8 +115,8 @@ def plot_tornado(df_sens):
     )
     fig.add_trace(
         go.Bar(
-            y=df["변수"],
-            x=high_vals,
+            y=df[var_col],
+            x=high_diff,
             base=base,
             orientation="h",
             name="상한 (+20% 변동)",
@@ -80,8 +125,8 @@ def plot_tornado(df_sens):
     )
     fig.add_vline(x=base, line_dash="dash", line_color="#111827")
     fig.update_layout(
-        title="주요 변수 ±20% 변동 시 발전단가 민감도 (원/kWh)",
-        xaxis_title="발전단가 (원/kWh)",
+        title=title,
+        xaxis_title=x_label,
         barmode="overlay",
         height=340,
         margin=dict(l=40, r=20, t=50, b=40),
@@ -89,7 +134,7 @@ def plot_tornado(df_sens):
     return fig
 
 
-def plot_feasible_zone(c_trans: float, target_lcoe: float, cur_p_h2: float, cur_eta: float):
+def plot_feasible_zone(c_trans: float, target_lcoe: float, cur_p_h2: float, cur_eta: float, **kwargs):
     """수소 도입가격 × 발전 효율 2차원 목표 발전단가 달성 영역 히트맵 (LHV = 33.31 고정)"""
     p_grid = np.linspace(2000, 12000, 50)
     eta_grid = np.linspace(0.35, 0.70, 50)
