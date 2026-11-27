@@ -5,7 +5,6 @@ from engine import LHV_KWH_PER_KG
 
 def plot_types_scatter(df_comp, title: str | None = None):
     """수소 생산 경로별 발전단가(원/kWh) vs 탄소배출량(kgCO2e/kWh) 비교 차트"""
-    # 청정기준 판정 컬럼 자동 탐색
     status_col = next(
         (c for c in ["청정기준 판정", "청정 판정", "청정인증"] if c in df_comp.columns),
         None,
@@ -39,15 +38,19 @@ def plot_types_scatter(df_comp, title: str | None = None):
         df_comp.columns[2] if len(df_comp.columns) > 2 else df_comp.columns[1],
     )
 
+    is_sel = df_comp[name_col].astype(str).str.startswith("★")
+    sizes = [18 if sel else 13 for sel in is_sel]
+    symbols = ["star" if sel else "circle" for sel in is_sel]
+
     fig = go.Figure()
     fig.add_trace(
         go.Scatter(
             x=df_comp[x_col],
             y=df_comp[y_col],
             mode="markers+text",
-            text=df_comp[name_col].astype(str).str.split(" ").str[0],
+            text=df_comp[name_col].astype(str).str.replace("★ ", "", regex=False).str.split(" ").str[0],
             textposition="top center",
-            marker=dict(size=14, color=colors, line=dict(width=1.5, color="#1f2937")),
+            marker=dict(size=sizes, symbol=symbols, color=colors, line=dict(width=1.5, color="#1f2937")),
             customdata=df_comp[name_col],
             hovertemplate="<b>%{customdata}</b><br>배출량: %{x:.3f} kgCO₂e/kWh<br>발전단가: %{y:,.1f} 원/kWh<extra></extra>",
         )
@@ -70,26 +73,13 @@ def plot_tornado(
     """민감도 토네이도 차트 (발전단가 / 수전해 LCOH 공용)"""
     df = df_sens.iloc[::-1].copy()
 
-    var_col = next(
-        (c for c in ["변수", "항목", "파라미터"] if c in df.columns),
-        df.columns[0],
-    )
-    base_col = next(
-        (c for c in df.columns if "기준" in c),
-        None,
-    )
-    low_col = next(
-        (c for c in df.columns if "하한" in c),
-        None,
-    )
-    high_col = next(
-        (c for c in df.columns if "상한" in c),
-        None,
-    )
+    var_col = next((c for c in ["변수", "항목", "파라미터"] if c in df.columns), df.columns[0])
+    base_col = next((c for c in df.columns if "기준" in c), None)
+    low_col = next((c for c in df.columns if "하한" in c), None)
+    high_col = next((c for c in df.columns if "상한" in c), None)
 
     base = float(df[base_col].iloc[0]) if base_col else 0.0
 
-    # 값이 이미 기준 대비 편차(음수 포함)인지 절대값인지 판별해 안전하게 편차 계산
     if low_col:
         low_s = df[low_col].astype(float)
         low_diff = np.where(low_s < 0, low_s, low_s - base)
