@@ -6,11 +6,12 @@ from engine import (
     GRID_EF_INFO,
     HYDROGEN_PRESETS,
     LHV_KWH_PER_KG,
+    POWER_TECH_PRESETS,
+    TRANSPORT_MODES,
     calc_carbon_fc,
     calc_electrolyzer_cost,
     calc_fuel_cell_economics,
     calc_payback,
-    calc_transition_gap,
     reverse_h2_price_for_lcoe,
     run_electrolyzer_sensitivity,
     run_fc_sensitivity,
@@ -23,23 +24,28 @@ st.caption(
     f"({GRID_EF_INFO['year']}년, {GRID_EF_INFO['published']} {GRID_EF_INFO['source']} 공표)"
 )
 
-if "h2_type" not in st.session_state:
-    st.session_state.h2_type = "부생수소 (울산 석화공정)"
-if "show_transition" not in st.session_state:
-    st.session_state.show_transition = False
-
 with st.sidebar:
-    st.header("1. 사용자 모드 & 기본 입력")
-    mode = st.radio("분석 목적 (모드)", ["연구자 모드", "기업 모드"])
-    h2_keys = list(HYDROGEN_PRESETS.keys())
-    h2_type = st.selectbox("수소 생산 방식 (8종)", h2_keys, index=h2_keys.index(st.session_state.h2_type))
-    st.session_state.h2_type = h2_type
+    st.header("1. 사용자 모드 & 수소 도입 조건")
+    mode = st.radio("분석 목적 (경제성 범위)", ["연구자 모드 (연료·운송비 기준)", "기업 모드 (설비·O&M 포함)"])
+    is_enterprise = mode.startswith("기업")
+
+    h2_type = st.selectbox("수소 생산 방식 (8종)", list(HYDROGEN_PRESETS.keys()), index=0)
     preset = HYDROGEN_PRESETS[h2_type]
 
-    p_h2_input = st.number_input("수소 도입가격 (원/kg)", min_value=0.0, value=float(preset["default_price"]), step=500.0)
+    supply_origin = st.radio("수소 조달 경로", ["국내 생산", "해외 수입 (참고)"], horizontal=True)
+    p_h2_input = st.number_input(f"{supply_origin} 도입가격 (원/kg)", min_value=0.0, value=float(preset["default_price"]), step=500.0)
     st.caption(f"도입가 상태: {preset['price_status']}")
-    c_trans = st.number_input("운송·저장비 (원/kg)", min_value=0.0, value=500.0, step=100.0)
-    eta_pct = st.slider("연료전지 LHV 효율 (%)", min_value=0.0, max_value=80.0, value=55.0, step=1.0)
+
+    trans_mode = st.selectbox("운송·저장 방식", list(TRANSPORT_MODES.keys()), index=0)
+    t_info = TRANSPORT_MODES[trans_mode]
+    c_trans = st.number_input("운송·저장비 (원/kg)", min_value=0.0, value=float(t_info["c_trans"]), step=100.0)
+    include_trans_co2 = st.checkbox("탄소배출에 운송·전환 배출계수 포함", value=True)
+    ef_trans = st.number_input("운송·전환 배출계수 (kgCO₂/kgH₂)", min_value=0.0, value=float(t_info["ef_trans"]) if include_trans_co2 else 0.0, step=0.1)
+    st.caption(f"운송 기준 상태: {t_info['status']}")
+
+    power_tech = st.selectbox("활용 발전 기술", list(POWER_TECH_PRESETS.keys()), index=0)
+    tech_info = POWER_TECH_PRESETS[power_tech]
+    eta_pct = st.slider(f"{power_tech} LHV 효율 (%)", min_value=0.0, max_value=80.0, value=float(tech_info["default_eta"]), step=1.0)
     eta_fc = eta_pct / 100.0
 
     use_grid = st.checkbox(f"국내 계통전력 배출계수({GRID_EF_INFO['value']}) 적용", value=bool(preset["uses_grid"]))
@@ -60,16 +66,16 @@ with st.sidebar:
 
     fc_capacity_kw, annual_kg_input = None, None
     capex_fc, om_rate_fc, discount_rate, lifetime_yr, utilization = 0.0, 0.0, 0.05, 15.0, 1.0
-    if mode == "연구자 모드":
+    if not is_enterprise:
         annual_kg_input = st.number_input("연간 수소 사용량 (kg/년)", min_value=0.0, value=100_000.0, step=10_000.0)
     else:
         st.divider()
-        st.subheader("3. 기업 모드 설비(kW)·투자비 입력")
-        fc_capacity_kw = st.number_input("연료전지 설비용량 (kW)", min_value=0.0, value=1000.0, step=100.0)
-        utilization = st.slider("연료전지 가동률 (%)", min_value=0.0, max_value=100.0, value=80.0, step=5.0) / 100.0
+        st.subheader("3. 기업 모드 발전설비(kW)·투자비 입력")
+        fc_capacity_kw = st.number_input("발전 설비용량 (kW)", min_value=0.0, value=1000.0, step=100.0)
+        utilization = st.slider("발전 설비 가동률 (%)", min_value=0.0, max_value=100.0, value=80.0, step=5.0) / 100.0
         invest_on = st.checkbox("설비 투자비(CAPEX)·O&M 반영", value=True)
         if invest_on:
-            capex_fc = st.number_input("연료전지 CAPEX (원)", min_value=0.0, value=1_500_000_000.0, step=100_000_000.0)
+            capex_fc = st.number_input("발전 설비 CAPEX (원)", min_value=0.0, value=1_500_000_000.0, step=100_000_000.0)
             om_rate_fc = st.number_input("연간 O&M 비율 (CAPEX 대비 %)", min_value=0.0, max_value=20.0, value=3.0, step=0.5) / 100.0
             discount_rate = st.number_input("할인율 (%)", min_value=0.0, max_value=20.0, value=5.0, step=0.5) / 100.0
             lifetime_yr = st.number_input("설비 수명 (년)", min_value=1.0, max_value=30.0, value=15.0, step=1.0)
@@ -90,43 +96,39 @@ if not fc_res["valid"]:
     st.error(fc_res["message"])
     st.stop()
 
-co2_res = calc_carbon_fc(ef_prod, fc_res["effective_usage_kg"], eta_fc, uses_grid=use_grid, elec_kwh_per_kg=e_kwh, ef_grid=GRID_EF_INFO["value"])
+co2_res = calc_carbon_fc(
+    ef_prod, fc_res["effective_usage_kg"], eta_fc,
+    uses_grid=use_grid, elec_kwh_per_kg=e_kwh, ef_grid=GRID_EF_INFO["value"], ef_trans=ef_trans,
+)
 if not co2_res["valid"]:
     st.error(co2_res["message"])
     st.stop()
 
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("연료비 발전단가", f"{fc_res['fuel_lcoe']:,.1f} 원/kWh")
-if mode == "기업 모드" and capex_fc > 0:
-    c2.metric("설비·O&M 포함 발전단가", f"{fc_res['total_lcoe']:,.1f} 원/kWh")
+c1, c2, c3, c4, c5 = st.columns(5)
+c1.metric("1kg당 발전량", f"{fc_res['kwh_per_kg']:.2f} kWh/kg")
+c2.metric("연료·운송비 발전단가", f"{fc_res['fuel_lcoe']:,.1f} 원/kWh")
+if is_enterprise and capex_fc > 0:
+    c3.metric("설비·O&M 포함 발전단가", f"{fc_res['total_lcoe']:,.1f} 원/kWh")
 else:
-    c2.metric("연간 발전량", f"{fc_res['annual_gen_kwh']/1000:,.1f} MWh")
-c3.metric("발전량당 탄소배출", f"{co2_res['co2_per_kwh']:.3f} kgCO₂/kWh")
+    c3.metric("연간 발전량", f"{fc_res['annual_gen_kwh']/1000:,.1f} MWh")
+c4.metric("발전량당 탄소배출(생산+운송)", f"{co2_res['co2_per_kwh']:.3f} kgCO₂/kWh")
 cert_txt = "충족" if co2_res["clean_h2_certified"] else "미달"
-c4.metric("청정수소 기준(≤4kgCO₂e/kg)", f"{cert_txt} (입력 배출계수 기준)")
+c5.metric("청정수소 기준(≤4kgCO₂e/kg)", f"{cert_txt} (입력 배출계수 기준)")
 
-if st.session_state.show_transition:
-    base_p = HYDROGEN_PRESETS["부생수소 (울산 석화공정)"]
-    green_p = HYDROGEN_PRESETS["그린 (재생에너지 수전해)"]
-    g_price = el_res["total_per_kg"] if link_electrolyzer else green_p["default_price"]
-    gap = calc_transition_gap(base_p["default_price"], base_p["ef_prod"], g_price, green_p["ef_prod"], c_trans, eta_fc, fc_res["effective_usage_kg"])
-    if gap["valid"]:
-        st.info(
-            f"[가정 시나리오] 울산 부생수소 → 그린수소 전환 시: "
-            f"연간 연료비 +{gap['cost_increase_yr']/1e8:,.2f}억 원 | "
-            f"연간 탄소 저감 {gap['co2_reduction_ton']:,.1f} tCO₂ | "
-            f"저감 1톤당 추가비용(MAC) {gap['mac_per_ton']:,.0f} 원/tCO₂"
-        )
-
-tab1, tab2, tab3, tab4 = st.tabs(["1. 수소 8종 통합 비교", "2. 민감도 분석 (토네이도)", "3. 목표 단가 역산 · 2D 영역 · 회수기간", "4. 수전해 원가 시뮬레이터"])
+tab1, tab2, tab3, tab4 = st.tabs([
+    "1. 수소 8종 통합 비교",
+    "2. 민감도 분석 (토네이도)",
+    "3. 목표 단가 역산 · 2D 영역 · 회수기간",
+    "4. 수전해 원가 시뮬레이터",
+])
 
 with tab1:
-    st.subheader(f"[{mode}] 동일 연료전지(효율 {eta_pct:.0f}%) 기준 8종 비교 (선택 방식 사용자 입력 반영)")
+    st.subheader(f"[{power_tech} · 효율 {eta_pct:.0f}% · {trans_mode}] 8종 비교")
     comp_rows = []
     for name, info in HYDROGEN_PRESETS.items():
         if name == h2_type:
             row_price, row_ef, row_grid = p_h2_effective, ef_prod, use_grid
-            p_stat = "계산값 (수전해 LCOH 연동)" if (link_electrolyzer and info["is_electrolytic"]) else "사용자 입력"
+            p_stat = "계산값 (수전해 LCOH 연동)" if (link_electrolyzer and info["is_electrolytic"]) else f"사용자 입력 ({supply_origin})"
             e_stat = "사용자 입력"
         elif link_electrolyzer and info["is_electrolytic"]:
             row_price, row_ef, row_grid = el_res["total_per_kg"], info["ef_prod"], info["uses_grid"]
@@ -136,33 +138,33 @@ with tab1:
             p_stat, e_stat = info["price_status"], info["ef_status"]
 
         r_fc = calc_fuel_cell_economics(row_price, c_trans, eta_fc, annual_usage_kg=annual_kg_input, fc_capacity_kw=fc_capacity_kw, utilization=utilization, capex_fc=capex_fc, om_rate_fc=om_rate_fc, discount_rate=discount_rate, lifetime_years=lifetime_yr)
-        r_co2 = calc_carbon_fc(row_ef, r_fc["effective_usage_kg"], eta_fc, uses_grid=row_grid, elec_kwh_per_kg=e_kwh, ef_grid=GRID_EF_INFO["value"])
+        r_co2 = calc_carbon_fc(row_ef, r_fc["effective_usage_kg"], eta_fc, uses_grid=row_grid, elec_kwh_per_kg=e_kwh, ef_grid=GRID_EF_INFO["value"], ef_trans=ef_trans)
         row = {
             "수소 종류": name,
             "도입가(원/kg)": f"{row_price:,.0f}",
             "가격 상태": p_stat,
             "발전단가(원/kWh)": round(r_fc["fuel_lcoe"], 1),
-            "배출계수(kgCO2/kg)": round(r_co2["ef_per_kg"], 2),
+            "총 배출계수(kgCO2/kg)": round(r_co2["ef_per_kg"], 2),
             "탄소배출(kgCO2/kWh)": round(r_co2["co2_per_kwh"], 3),
-            "배출계수 상태": e_stat,
+            "배출계수 상태": f"{e_stat} + 운송 {ef_trans:.1f}",
             "청정기준(≤4kg)": "충족" if r_co2["clean_h2_certified"] else "미달",
             "청정인증_bool": r_co2["clean_h2_certified"],
         }
-        if mode == "기업 모드" and capex_fc > 0:
+        if is_enterprise and capex_fc > 0:
             row["설비포함 단가(원/kWh)"] = round(r_fc["total_lcoe"], 1)
         comp_rows.append(row)
 
     df_comp = pd.DataFrame(comp_rows)
-    y_col = "설비포함 단가(원/kWh)" if (mode == "기업 모드" and capex_fc > 0) else "발전단가(원/kWh)"
+    y_col = "설비포함 단가(원/kWh)" if (is_enterprise and capex_fc > 0) else "발전단가(원/kWh)"
     st.plotly_chart(plot_7types_scatter(df_comp, y_col=y_col), width="stretch")
     st.dataframe(df_comp.drop(columns=["청정인증_bool"]), width="stretch", hide_index=True)
 
 with tab2:
     col_l, col_r = st.columns(2)
     with col_l:
-        st.subheader("연료전지 발전단가 민감도 (±20%)")
+        st.subheader("발전단가 민감도 (±20%)")
         df_fc_sens = run_fc_sensitivity(p_h2_effective, c_trans, eta_fc, annual_usage_kg=annual_kg_input, fc_capacity_kw=fc_capacity_kw, utilization=utilization, capex_fc=capex_fc, om_rate_fc=om_rate_fc, discount_rate=discount_rate, lifetime_years=lifetime_yr)
-        st.plotly_chart(plot_tornado(df_fc_sens, "연료전지 총 발전단가 민감도 (원/kWh)", "원/kWh"), width="stretch")
+        st.plotly_chart(plot_tornado(df_fc_sens, f"{power_tech} 발전단가 민감도 (원/kWh)", "원/kWh"), width="stretch")
         st.dataframe(df_fc_sens.round(1), width="stretch", hide_index=True)
     with col_r:
         st.subheader("수전해 수소원가(LCOH₂) 민감도 (±20%)")
@@ -177,7 +179,7 @@ with tab3:
     st.success(rev["message"]) if rev["achievable"] else st.warning(rev["message"])
     st.plotly_chart(plot_feasible_zone(c_trans, target_lcoe, p_h2_effective, eta_fc), width="stretch")
 
-    if mode == "기업 모드" and capex_fc > 0:
+    if is_enterprise and capex_fc > 0:
         st.divider()
         st.subheader("기업 투자 회수기간 분석 (할인율·수명·O&M 반영)")
         alt_power_price = st.number_input(f"비교 기준 전력단가 (원/kWh) — 기본값: {CHPS_REF_PRICE['status']}", min_value=0.0, value=float(CHPS_REF_PRICE["mid"]), step=10.0)
@@ -198,4 +200,4 @@ with tab4:
     m3.metric("전력비 / 고정비 비중", f"{el_res['power_per_kg']:,.0f} / {el_res['fixed_per_kg']:,.0f} 원")
     st.caption("사이드바 '그린·핑크·옐로우 도입가에 Tab 4 수전해 LCOH 적용'을 켜면 위 원가가 Tab 1~3에 즉시 반영됩니다.")
 
-st.caption("※ 활용 단계(연료전지 발전) 자체의 직접 CO₂ 배출은 제외되며, 전과정(LCA) 평가는 확장 범위입니다.")
+st.caption("※ 본 시뮬레이터의 탄소배출량은 '생산 + 운송·전환' 단계 기준이며, 활용 단계 직접 배출 및 설비 제조 등 전과정(LCA) 평가는 확장 범위입니다.")

@@ -20,6 +20,20 @@ CHPS_REF_PRICE = {
     "status": "참고 정보 (2024 청정수소발전시장 낙찰가 보도 기준)",
 }
 
+# 운송 방식 프리셋 (가정값 — 사용자가 직접 수정 가능)
+TRANSPORT_MODES = {
+    "국내 배관망 (울산 산단 내)": {"c_trans": 200.0, "ef_trans": 0.1, "status": "가정 (배관 압송)"},
+    "고압 튜브트레일러 (국내)": {"c_trans": 800.0, "ef_trans": 0.6, "status": "가정 (트럭 운송)"},
+    "액화수소 (국내·수입)": {"c_trans": 1500.0, "ef_trans": 1.2, "status": "가정 (액화·운송)"},
+    "암모니아 크래킹 (해외 수입)": {"c_trans": 2000.0, "ef_trans": 1.8, "status": "가정 (해상운송·크래킹)"},
+}
+
+# 활용 기술 프리셋 (가정값)
+POWER_TECH_PRESETS = {
+    "수소 연료전지 (Fuel Cell)": {"default_eta": 55.0, "status": "가정 (LHV 기준 55%)"},
+    "수소 터빈 (가스터빈 복합)": {"default_eta": 58.0, "status": "가정 (복합발전 LHV 기준 58%)"},
+}
+
 HYDROGEN_PRESETS = {
     "부생수소 (울산 석화공정)": {
         "ef_prod": 10.5,
@@ -114,7 +128,7 @@ def calc_fuel_cell_economics(
     if p_h2 < 0 or c_trans < 0 or capex_fc < 0 or om_rate_fc < 0:
         return {"valid": False, "message": "가격, 투자비, O&M 비율은 0 이상이어야 합니다."}
     if eta_fc <= 0 or eta_fc > 1.0:
-        return {"valid": False, "message": "연료전지 효율은 0% 초과 100% 이하이어야 합니다."}
+        return {"valid": False, "message": "발전 효율은 0% 초과 100% 이하이어야 합니다."}
     if utilization <= 0 or utilization > 1.0:
         return {"valid": False, "message": "설비 가동률은 0% 초과 100% 이하이어야 합니다."}
     if discount_rate < 0 or lifetime_years <= 0:
@@ -124,7 +138,7 @@ def calc_fuel_cell_economics(
 
     if fc_capacity_kw is not None:
         if fc_capacity_kw <= 0:
-            return {"valid": False, "message": "연료전지 설비 용량(kW)은 0보다 커야 합니다."}
+            return {"valid": False, "message": "설비 용량(kW)은 0보다 커야 합니다."}
         annual_gen_kwh = fc_capacity_kw * 8760.0 * utilization
         effective_usage_kg = annual_gen_kwh / kwh_per_kg
     else:
@@ -196,18 +210,22 @@ def calc_carbon_fc(
     uses_grid: bool = False,
     elec_kwh_per_kg: float = 55.0,
     ef_grid: float = GRID_EF_INFO["value"],
+    ef_trans: float = 0.0,
 ) -> dict:
     if eta_fc <= 0 or eta_fc > 1.0:
-        return {"valid": False, "message": "연료전지 효율은 0% 초과 100% 이하이어야 합니다."}
-    if ef_prod < 0 or ef_grid < 0 or effective_usage_kg <= 0:
+        return {"valid": False, "message": "발전 효율은 0% 초과 100% 이하이어야 합니다."}
+    if ef_prod < 0 or ef_grid < 0 or ef_trans < 0 or effective_usage_kg <= 0:
         return {"valid": False, "message": "배출계수(>=0)와 사용량(>0)을 확인하세요."}
 
-    ef_effective = (elec_kwh_per_kg * ef_grid) if uses_grid else ef_prod
+    ef_prod_only = (elec_kwh_per_kg * ef_grid) if uses_grid else ef_prod
+    ef_effective = ef_prod_only + ef_trans
     annual_co2_kg = effective_usage_kg * ef_effective
     co2_per_kwh = ef_effective / (LHV_KWH_PER_KG * eta_fc)
 
     return {
         "valid": True,
+        "ef_prod_only": ef_prod_only,
+        "ef_trans": ef_trans,
         "ef_per_kg": ef_effective,
         "co2_per_kwh": co2_per_kwh,
         "annual_co2_ton": annual_co2_kg / 1000.0,
@@ -273,7 +291,7 @@ def calc_transition_gap(
 
 def reverse_h2_price_for_lcoe(target_lcoe: float, c_trans: float, eta_fc: float) -> dict:
     if eta_fc <= 0 or eta_fc > 1.0:
-        return {"achievable": False, "message": "연료전지 효율은 0% 초과 100% 이하이어야 합니다."}
+        return {"achievable": False, "message": "발전 효율은 0% 초과 100% 이하이어야 합니다."}
     p_target = target_lcoe * LHV_KWH_PER_KG * eta_fc - c_trans
     if p_target < 0:
         return {
@@ -311,12 +329,12 @@ def run_fc_sensitivity(
 
     cases = [
         ("수소 도입가격 (원/kg)", "p_h2", max(0.0, p_h2 * (1 - pct)), p_h2 * (1 + pct)),
-        ("연료전지 효율 (%)", "eta_fc", max(0.05, eta_fc * (1 - pct)), min(0.95, eta_fc * (1 + pct))),
+        ("발전 효율 (%)", "eta_fc", max(0.05, eta_fc * (1 - pct)), min(0.95, eta_fc * (1 + pct))),
         ("운송·저장비 (원/kg)", "c_trans", max(0.0, c_trans * (1 - pct)), c_trans * (1 + pct)),
     ]
     if fc_capacity_kw is not None and capex_fc > 0:
         cases.extend([
-            ("연료전지 CAPEX (원)", "capex_fc", max(0.0, capex_fc * (1 - pct)), capex_fc * (1 + pct)),
+            ("발전 설비 CAPEX (원)", "capex_fc", max(0.0, capex_fc * (1 - pct)), capex_fc * (1 + pct)),
             ("설비 가동률 (%)", "utilization", max(0.05, utilization * (1 - pct)), min(1.0, utilization * (1 + pct))),
             ("할인율 (%)", "discount_rate", max(0.0, discount_rate * (1 - pct)), discount_rate * (1 + pct)),
         ])
